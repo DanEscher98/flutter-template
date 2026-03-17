@@ -1,111 +1,164 @@
 # Flutter Template - Development Commands (Split Workflow: Instance + Waydroid)
 # Usage: just <recipe>
+# Help: just --list
+#
+# Heavy commands (dev, build, lint, test, etc.) run inside tmux sessions.
+# Pass "kill" to stop a session: just build-debug kill
+# Kill ALL dopmi sessions: just dopmi-kill
 
-# Load .env if present
 set dotenv-load
+set shell := ["bash", "-uc"]
 
 # App package name
 APP_PKG := env_var_or_default("APP_PKG", "com.example.flutter_template")
 
 # Remote/local host names (Tailscale hostnames)
 REMOTE_HOST := env_var_or_default("REMOTE_HOST", "dev-workstation")
-LOCAL_HOST := env_var_or_default("LOCAL_HOST", "fedora-e7470")
-ADB_PORT := env_var_or_default("ADB_PORT", "5555")
+LOCAL_HOST  := env_var_or_default("LOCAL_HOST", "fedora-e7470")
+ADB_PORT    := env_var_or_default("ADB_PORT", "5555")
 
 # Project directory on remote host
 PROJECT_DIR := env_var_or_default("PROJECT_DIR", justfile_directory())
 
-# APK output path
-APK_DEBUG := "build/app/outputs/flutter-apk/app-debug.apk"
+# APK output paths
+APK_DEBUG   := "build/app/outputs/flutter-apk/app-debug.apk"
 APK_RELEASE := "build/app/outputs/flutter-apk/app-release.apk"
 
-# Default - show available commands
+# === DEFAULT ===
+
+# Show all available recipes
 default:
-    @just --list
+    @just --list --unsorted
+
+# === TMUX HELPER ===
+
+# Internal: run a command in a detached tmux session
+[private]
+_tmux name cmd action="start":
+    #!/usr/bin/env bash
+    session="dopmi-{{name}}"
+    if [ "{{action}}" = "kill" ]; then
+        tmux kill-session -t "$session" 2>/dev/null \
+            && echo "Killed $session" \
+            || echo "No session $session found"
+        exit 0
+    fi
+    if tmux has-session -t "$session" 2>/dev/null; then
+        echo "Session $session is already running."
+        echo "  Attach:  tmux attach -t $session"
+        echo "  Kill:    just {{name}} kill"
+    else
+        tmux new-session -d -s "$session" "{{cmd}}"
+        echo "Started $session (detached)"
+        echo "  Attach:  tmux attach -t $session"
+        echo "  Kill:    just {{name}} kill"
+    fi
+
+# Kill ALL dopmi-* tmux sessions
+dopmi-kill:
+    #!/usr/bin/env bash
+    sessions=$(tmux list-sessions -F '#S' 2>/dev/null | grep '^dopmi-' || true)
+    if [ -z "$sessions" ]; then
+        echo "No dopmi sessions running."
+    else
+        for s in $sessions; do
+            tmux kill-session -t "$s" && echo "Killed $s"
+        done
+    fi
+
+# List all active dopmi-* tmux sessions
+dopmi-list:
+    #!/usr/bin/env bash
+    sessions=$(tmux list-sessions -F '#S #{session_created_string}' 2>/dev/null | grep '^dopmi-' || true)
+    if [ -z "$sessions" ]; then
+        echo "No dopmi sessions running."
+    else
+        echo "$sessions"
+    fi
 
 # ─────────────────────────────────────────────────────────────
 # Dev - Flutter Run / Hot Reload / Attach
 # ─────────────────────────────────────────────────────────────
 
 # Run app on connected device (debug)
-dev:
-    flutter run
+dev action="start":
+    @just _tmux dev "flutter run" {{action}}
 
 # Run app with verbose logging
-dev-verbose:
-    flutter run --verbose
+dev-verbose action="start":
+    @just _tmux dev-verbose "flutter run --verbose" {{action}}
 
 # Attach to running app for hot reload (local device)
-dev-attach:
-    flutter attach --device-id {{LOCAL_HOST}}:{{ADB_PORT}}
+dev-attach action="start":
+    @just _tmux dev-attach "flutter attach --device-id {{LOCAL_HOST}}:{{ADB_PORT}}" {{action}}
 
 # Attach to specific device by ID
-dev-attach-device DEVICE_ID:
-    flutter attach --device-id {{DEVICE_ID}}
+dev-attach-device DEVICE_ID action="start":
+    @just _tmux dev-attach "flutter attach --device-id {{DEVICE_ID}}" {{action}}
 
 # Run with dart-define environment variables
-dev-env:
-    flutter run --dart-define=API_URL=${API_URL:-http://localhost:3000}
+dev-env action="start":
+    @just _tmux dev-env "flutter run --dart-define=API_URL=${API_URL:-http://localhost:3000}" {{action}}
 
 # ─────────────────────────────────────────────────────────────
 # Build - APK/AAB Builds
 # ─────────────────────────────────────────────────────────────
 
 # Build debug APK
-build-debug:
-    flutter build apk --debug
+build-debug action="start":
+    @just _tmux build-debug "flutter build apk --debug" {{action}}
 
 # Build release APK
-build-release:
-    flutter build apk --release
+build-release action="start":
+    @just _tmux build-release "flutter build apk --release" {{action}}
 
 # Build release APK with split per ABI (smaller APKs)
-build-split:
-    flutter build apk --release --split-per-abi
+build-split action="start":
+    @just _tmux build-split "flutter build apk --release --split-per-abi" {{action}}
 
 # Build Android App Bundle (for Play Store)
-build-aab:
-    flutter build appbundle --release
+build-aab action="start":
+    @just _tmux build-aab "flutter build appbundle --release" {{action}}
 
 # Build with dart-define environment variables
-build-env:
-    flutter build apk --release --dart-define=API_URL=${API_URL:-http://localhost:3000}
+build-env action="start":
+    @just _tmux build-env "flutter build apk --release --dart-define=API_URL=${API_URL:-http://localhost:3000}" {{action}}
 
-# Clean build artifacts
-build-clean:
-    flutter clean && flutter pub get
+# Clean build artifacts and re-fetch deps
+build-clean action="start":
+    @just _tmux build-clean "flutter clean && flutter pub get" {{action}}
 
 # ─────────────────────────────────────────────────────────────
 # Test - Unit, Widget, Integration
 # ─────────────────────────────────────────────────────────────
 
 # Run all tests
-test:
-    flutter test
+test action="start":
+    @just _tmux test "flutter test" {{action}}
 
 # Run tests with coverage
-test-coverage:
-    flutter test --coverage
+test-coverage action="start":
+    @just _tmux test-coverage "flutter test --coverage" {{action}}
 
 # Run a specific test file
 test-file FILE:
     flutter test {{FILE}}
 
 # Run integration tests on device
-test-integration:
-    flutter test integration_test/
+test-integration action="start":
+    @just _tmux test-integration "flutter test integration_test/" {{action}}
 
 # ─────────────────────────────────────────────────────────────
 # Lint - Analyze, Format
 # ─────────────────────────────────────────────────────────────
 
 # Run Flutter analyzer
-lint:
-    flutter analyze
+lint action="start":
+    @just _tmux lint "flutter analyze" {{action}}
 
 # Check formatting (dry run)
-format-check:
-    dart format --set-exit-if-changed .
+format-check action="start":
+    @just _tmux format-check "dart format --set-exit-if-changed ." {{action}}
 
 # Format all Dart code
 format:
@@ -115,15 +168,46 @@ format:
 lint-fix:
     dart fix --apply
 
+# Watch lib/ for .dart changes and re-run analyzer
+lint-watch action="start":
+    #!/usr/bin/env bash
+    cmd='echo "Watching lib/ for changes — Ctrl+C to stop"; while inotifywait -r -e close_write --include "\.dart$" lib/; do echo "--- $(date +%H:%M:%S) ---"; flutter analyze || true; done'
+    just _tmux lint-watch "$cmd" {{action}}
+
 # ─────────────────────────────────────────────────────────────
 # Check - Composite Quality Gate
 # ─────────────────────────────────────────────────────────────
 
 # Run all quality checks (analyze + format + test)
-check: lint format-check test
+check action="start":
+    @just _tmux check "flutter analyze && dart format --set-exit-if-changed . && flutter test && echo '=== All checks passed ==='" {{action}}
+
+# Quick check — analyze + format only
+check-quick action="start":
+    @just _tmux check-quick "flutter analyze && dart format --set-exit-if-changed . && echo '=== Quick checks passed ==='" {{action}}
 
 # Fix all auto-fixable issues
 fix: lint-fix format
+
+# ─────────────────────────────────────────────────────────────
+# Dependencies & Code Generation
+# ─────────────────────────────────────────────────────────────
+
+# Get all dependencies
+install:
+    flutter pub get
+
+# Clean and reinstall dependencies
+install-clean:
+    flutter clean && flutter pub get
+
+# Run build_runner (one-shot code generation)
+codegen action="start":
+    @just _tmux codegen "dart run build_runner build --delete-conflicting-outputs" {{action}}
+
+# Watch build_runner (continuous code generation)
+codegen-watch action="start":
+    @just _tmux codegen-watch "dart run build_runner watch --delete-conflicting-outputs" {{action}}
 
 # ─────────────────────────────────────────────────────────────
 # ADB - Device Connection
@@ -331,55 +415,34 @@ remote-sync:
         . {{REMOTE_HOST}}:{{PROJECT_DIR}}/
 
 # Build debug APK on remote instance
-remote-build:
+remote-build action="start":
     #!/usr/bin/env bash
-    echo "Building APK on {{REMOTE_HOST}}..."
-    ssh {{REMOTE_HOST}} "cd {{PROJECT_DIR}} && flutter build apk --debug"
-    echo "Fetching APK..."
-    mkdir -p build/app/outputs/flutter-apk/
-    scp {{REMOTE_HOST}}:{{PROJECT_DIR}}/{{APK_DEBUG}} {{APK_DEBUG}}
-    echo "APK downloaded to {{APK_DEBUG}}"
+    cmd="echo 'Building APK on {{REMOTE_HOST}}...' && ssh {{REMOTE_HOST}} 'cd {{PROJECT_DIR}} && flutter build apk --debug' && echo 'Fetching APK...' && mkdir -p build/app/outputs/flutter-apk/ && scp {{REMOTE_HOST}}:{{PROJECT_DIR}}/{{APK_DEBUG}} {{APK_DEBUG}} && echo 'APK downloaded to {{APK_DEBUG}}'"
+    just _tmux remote-build "$cmd" {{action}}
 
 # Build release APK on remote instance
-remote-build-release:
+remote-build-release action="start":
     #!/usr/bin/env bash
-    echo "Building release APK on {{REMOTE_HOST}}..."
-    ssh {{REMOTE_HOST}} "cd {{PROJECT_DIR}} && flutter build apk --release"
-    echo "Fetching APK..."
-    mkdir -p build/app/outputs/flutter-apk/
-    scp {{REMOTE_HOST}}:{{PROJECT_DIR}}/{{APK_RELEASE}} {{APK_RELEASE}}
-    echo "APK downloaded to {{APK_RELEASE}}"
+    cmd="echo 'Building release APK on {{REMOTE_HOST}}...' && ssh {{REMOTE_HOST}} 'cd {{PROJECT_DIR}} && flutter build apk --release' && mkdir -p build/app/outputs/flutter-apk/ && scp {{REMOTE_HOST}}:{{PROJECT_DIR}}/{{APK_RELEASE}} {{APK_RELEASE}} && echo 'APK downloaded to {{APK_RELEASE}}'"
+    just _tmux remote-build-release "$cmd" {{action}}
 
 # Full pipeline: sync → build on instance → install → launch on local device
-remote-deploy:
+remote-deploy action="start":
     #!/usr/bin/env bash
-    echo "=== Remote Deploy Pipeline ==="
-    echo ""
-    echo "1/4 Syncing project to {{REMOTE_HOST}}..."
-    just remote-sync
-    echo ""
-    echo "2/4 Building APK on {{REMOTE_HOST}}..."
-    just remote-build
-    echo ""
-    echo "3/4 Installing APK..."
-    just app-install
-    echo ""
-    echo "4/4 Launching app..."
-    just app-launch
-    echo ""
-    echo "=== Deploy Complete ==="
+    cmd="echo '=== Remote Deploy Pipeline ===' && just remote-sync && just remote-build && just app-install && just app-launch && echo '=== Deploy Complete ==='"
+    just _tmux remote-deploy "$cmd" {{action}}
 
 # Run flutter analyze on remote instance
-remote-analyze:
-    ssh {{REMOTE_HOST}} "cd {{PROJECT_DIR}} && flutter analyze"
+remote-analyze action="start":
+    @just _tmux remote-analyze "ssh {{REMOTE_HOST}} 'cd {{PROJECT_DIR}} && flutter analyze'" {{action}}
 
 # Run tests on remote instance
-remote-test:
-    ssh {{REMOTE_HOST}} "cd {{PROJECT_DIR}} && flutter test"
+remote-test action="start":
+    @just _tmux remote-test "ssh {{REMOTE_HOST}} 'cd {{PROJECT_DIR}} && flutter test'" {{action}}
 
 # Run full check on remote instance
-remote-check:
-    ssh {{REMOTE_HOST}} "cd {{PROJECT_DIR}} && flutter analyze && dart format --set-exit-if-changed . && flutter test"
+remote-check action="start":
+    @just _tmux remote-check "ssh {{REMOTE_HOST}} 'cd {{PROJECT_DIR}} && flutter analyze && dart format --set-exit-if-changed . && flutter test'" {{action}}
 
 # Start Waydroid on local machine from remote instance
 remote-waydroid-start:
@@ -390,7 +453,7 @@ remote-waydroid-start:
     @just adb-connect-remote
 
 # ─────────────────────────────────────────────────────────────
-# DB - Optional Docker PostgreSQL
+# DB - Optional Docker PostgreSQL (Supabase local dev)
 # ─────────────────────────────────────────────────────────────
 
 # Start PostgreSQL database
@@ -410,42 +473,23 @@ db-shell:
     docker compose exec postgres psql -U postgres -d template_db
 
 # Reset database (destroys all data)
+[confirm("This will reset the database. Continue?")]
 db-reset:
     docker compose down -v && docker compose up -d postgres
 
 # ─────────────────────────────────────────────────────────────
-# Dependencies & Cleanup
+# Status & Troubleshooting
 # ─────────────────────────────────────────────────────────────
-
-# Get all dependencies
-install:
-    flutter pub get
-
-# Clean and reinstall dependencies
-install-clean:
-    flutter clean && flutter pub get
-
-# Run build_runner (code generation)
-codegen:
-    dart run build_runner build --delete-conflicting-outputs
-
-# Watch build_runner (continuous code generation)
-codegen-watch:
-    dart run build_runner watch --delete-conflicting-outputs
 
 # Show Flutter doctor
 doctor:
     flutter doctor -v
 
-# Show project info
+# Show project and device info
 info:
     flutter --version
     @echo ""
     flutter devices
-
-# ─────────────────────────────────────────────────────────────
-# Status & Troubleshooting
-# ─────────────────────────────────────────────────────────────
 
 # Check all service statuses
 status:
@@ -484,6 +528,13 @@ status:
     else
         echo "  Flutter:          Not found"
     fi
+    # Active tmux sessions
+    SESSIONS=$(tmux list-sessions -F '#S' 2>/dev/null | grep '^dopmi-' || true)
+    if [ -n "$SESSIONS" ]; then
+        echo "  Tmux sessions:    $(echo "$SESSIONS" | tr '\n' ' ')"
+    else
+        echo "  Tmux sessions:    None"
+    fi
     # Docker / PostgreSQL
     if docker compose ps 2>/dev/null | grep -q "postgres.*running"; then
         echo "  PostgreSQL:       Running"
@@ -500,3 +551,13 @@ kill-ports:
     sleep 1
     echo "Port 3000: $(lsof -ti:3000 >/dev/null 2>&1 && echo 'IN USE' || echo 'free')"
     echo "Ready to restart services."
+
+# === ALIASES ===
+
+alias d  := dev
+alias b  := build-debug
+alias br := build-release
+alias l  := lint
+alias t  := test
+alias c  := check
+alias cq := check-quick
